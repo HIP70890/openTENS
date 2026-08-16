@@ -5,9 +5,8 @@ Netzliste: [`boost_stage.cir`](boost_stage.cir) · Ausführen mit `ngspice -b bo
 ## Zweck
 
 Quantifizierung der Abweichung zwischen der von der Firmware angeforderten
-Boost-PWM-Frequenz (25 kHz) und der auf der Zielplattform real erzeugten
-Frequenz (rund 977 Hz), **bevor** Hardware beschafft oder in Betrieb genommen
-wird.
+Boost-PWM-Frequenz (25 kHz) und der auf dem AVR-Ziel real erzeugten Frequenz
+(rund 977 Hz), **bevor** Hardware beschafft oder in Betrieb genommen wird.
 
 Die Firmware fordert in `boostConfig_t::boostFreqHz` 25 kHz an. Auf dem in
 `platformio.ini` konfigurierten Ziel (Arduino Nano, `boostPin = 6` an Timer0)
@@ -17,16 +16,14 @@ Leistungspfad wird aber unverändert weiterbetrieben.
 
 ## Topologie
 
-Die Schaltung wurde **nicht geschätzt, sondern aus dem Schaltplan hergeleitet**:
-Die `.epro`-Datei ist ein ZIP-Container mit zeilenweisem JSON. Aus den
-`COMPONENT`-, `ATTR`-, `WIRE`- und `PIN`-Records lassen sich Bauteilpositionen,
+Die Schaltung wurde **aus dem Schaltplan hergeleitet, nicht angenommen**. Die
+`.epro`-Datei ist ein ZIP-Container mit zeilenweisem JSON; aus `COMPONENT`-,
+`ATTR`-, `WIRE`- und `PIN`-Records lassen sich Bauteilpositionen,
 Symbol-Pinkoordinaten und Verdrahtung rekonstruieren und daraus die Netze
 ableiten.
 
 Quelle: `hardware_PCB/easyEDApro_Project/*.epro` →
 `SHEET/3836d97042464e61a6fa08d117deb2a4/1.esch`
-
-Ermittelte Netze der Boost-Stufe:
 
 | Netz | Verbindung | Bedeutung |
 |---|---|---|
@@ -35,95 +32,113 @@ Ermittelte Netze der Boost-Stufe:
 | N1 | `R1.2 – C2.2 – Q2.B` | Basisknoten |
 | N3 | `R1.1 – C2.1` | C2 liegt parallel zu R1 (Speed-up-Kondensator) |
 
-Es handelt sich um einen klassischen BJT-Boost-Wandler. Ergänzend wurde
-verifiziert, dass der TVS **D6 (SMAJ100CA) nicht auf der HV-Schiene liegt**,
-sondern über den Elektrodenausgang `OUT` — er begrenzt die Zwischenkreis-
-spannung also nicht.
+Klassischer BJT-Boost-Wandler. Ergänzend verifiziert: Der TVS **D6 (SMF100CA)
+liegt nicht auf der HV-Schiene**, sondern über dem Elektrodenausgang `OUT` — er
+begrenzt die Zwischenkreisspannung also nicht.
 
-## Bauteile
+> **Methodenhinweis:** Der JSON-Export trägt nur die Widerstandswerte. Die Werte
+> von L1, C1 und C2 stehen ausschließlich in der gerenderten Schaltplangrafik
+> `images/AC_TENS_version2_Schematic.png`. Für Bauteilwerte sind JSON und Grafik
+> zusammen auszuwerten — die JSON allein ist unvollständig.
+
+## Bauteile und Betriebsspannung
+
+Die Speisung heißt im Schaltplan **`VCC`, nicht Batterie**; der `BAT`-Header ist
+nur ein Einspeisepunkt. `hardware_PCB/README.md` spezifiziert
+`VCC_3V3 | 系统供电输入 | 3.3V~5V`. Simuliert wird mit **5,0 V** als ungünstigstem
+Fall innerhalb dieses Bereichs.
 
 | Ref | Teil | Wert | Quelle |
 |---|---|---|---|
-| L1 | Sunlord SDFL1608S100KTF (LCSC C1035) | 10 µH, Bauform **0603** | Bestellnummer |
+| L1 | Symbol SDFL1608S100KTF (LCSC C1035) | **330 µH** | Schaltplan-Annotation |
 | Q2 | MMBT5551 (LCSC C511877) | NPN, 160 V, **600 mA max** | Bestellnummer |
-| D1 | 1N4007 | 1000 V / 1 A **Netzgleichrichter** | Schaltplan |
+| D1 | 1N4007 | 1000 V / 1 A Netzgleichrichter | Schaltplan |
 | C1 | Murata GRM31CC72A475KE11L | 4,7 µF / 100 V / 1206 | Bestellnummer |
+| C2 | – | 1 nF | Schaltplan-Annotation |
 | R1 | – | 1 kΩ | Schaltplan |
-| C2 | „CapAcitance" (generisch) | **kein Wert hinterlegt** | – |
 
-## Annahmen — vor belastbaren Aussagen zu verifizieren
+### Offener Widerspruch bei L1
 
-Die folgenden Werte sind **nicht** aus dem Schaltplan belegt:
+Die Schaltplan-Beschriftung nennt **330 µH**, die Bestellnummer des Symbols
+lautet jedoch **SDFL1608S100KTF** — nach Sunlord-Codierung bedeutet `100K`
+10 µH in Bauform 0603. Zwischen Annotation und Bauteilnummer liegt ein Faktor
+33. Eine 0603-Ferritdrossel mit 330 µH ist zudem physikalisch unplausibel.
+Der Widerspruch ist gegen die bestückte Platine zu klären; die Simulation folgt
+der Annotation.
 
-- **`VBATT = 3,7 V`** — Der Batterietyp ist nicht spezifiziert, `BAT` ist nur ein
-  zweipoliger Header. Eine einzelne LiPo-Zelle ist angenommen.
-- **`CSPEED = 100 pF`** — C2 trägt im Schaltplan überhaupt keinen Wert. 100 pF ist
-  ein branchenüblicher Wert für einen Speed-up-Kondensator.
-- **`LDCR = 0,5 Ω`** — Gleichstromwiderstand von L1, gegen Datenblatt zu prüfen.
-- **Keine Sättigungsmodellierung von L1.** Für eine 0603-Ferritdrossel mit 10 µH
-  liegt der Sättigungsstrom typisch weit unter den hier simulierten Strömen. Das
-  Modell ist damit **optimistisch** — real dürfte es schlechter aussehen.
-- **Kein DC-Bias-Derating von C1.** X7S-MLCC verlieren unter Vorspannung stark an
-  Kapazität. Auch das macht das Ergebnis optimistisch.
+### Weiterhin unbelegt
+
+- `LDCR = 0,5 Ω` — Gleichstromwiderstand von L1, gegen Datenblatt zu prüfen.
+- **Keine Sättigungsmodellierung von L1**, **kein DC-Bias-Derating von C1.**
+  Beide Auslassungen machen das Ergebnis optimistisch; real dürfte es
+  schlechter aussehen.
 
 ## Ergebnisse
 
 Burst aus 24 Perioden (`boostUnitsPerLevel · level` = 8 · 3, `level = 3` aus dem
-mitgelieferten `main.cpp`), Duty 75 %, Leerlauf.
+mitgelieferten `main.cpp`), Duty 75 %, Leerlauf, VCC = 5 V.
 
-| Kennzahl | 25 kHz (Auslegung) | 977 Hz (real auf AVR) | Grenzwert |
+| Kennzahl | 25 kHz (angefordert) | 977 Hz (real auf AVR) | Grenzwert |
 |---|---|---|---|
-| Einschaltzeit je Periode | 30 µs | **768 µs** | – |
-| Spitzenstrom durch Q2 | 0,73 A | **1,54 A** | 0,6 A (MMBT5551) |
-| Spitzenverlustleistung in Q2 | 11,6 W | **29,7 W** | ca. 0,35 W (SOT-23) |
-| mittlere Verlustleistung in Q2 | 0,73 W | 0,79 W | ca. 0,35 W (SOT-23) |
+| Einschaltzeit je Periode | 30 µs | 768 µs | – |
+| Spitzenstrom durch Q2 | **2,17 A** | 0,32 A | 0,6 A (MMBT5551) |
+| HV nach 24 Perioden | 13,4 V | 15,3 V | – |
+| HV nach 40 ms Dauerbetrieb | **52,7 V** | 17,7 V | ±50 V (SAFETY_NOTICE) |
+| HV nach 300 ms Dauerbetrieb | – | 33,3 V | ±50 V |
 
-**Kernaussage:** Die Frequenzabweichung verdoppelt den Spitzenstrom und
-verzweieinhalbfacht die Spitzenverlustleistung. Beide Betriebsfälle verletzen die
-Bauteilgrenzen bereits deutlich — der reale Fall jedoch erheblich stärker. Da es
-sich um einen *relativen* Vergleich derselben Schaltung handelt, ist dieses
-Ergebnis gegenüber den oben genannten Unsicherheiten robust.
+### Das Ergebnis kehrt die ursprüngliche Erwartung um
 
-## Offene Frage: absolute Ausgangsspannung
+Erwartet worden war, dass die zu niedrige Frequenz den gefährlicheren Fall
+darstellt. Das Gegenteil trifft zu:
 
-Die simulierte HV-Schiene erreicht in keinem Betriebsfall die im `SAFETY_NOTICE`
-genannten ±50 V:
+- Bei **977 Hz** ist die Sperrzeit mit 256 µs lang genug, um die Drossel
+  vollständig zu entmagnetisieren. Der Wandler arbeitet im **lückenden Betrieb
+  (DCM)**; der Spitzenstrom bleibt mit 0,32 A **innerhalb** der Bauteilgrenze.
+- Bei **25 kHz** beträgt die Sperrzeit nur 10 µs. Das reicht zum Entmagnetisieren
+  nicht aus, der Wandler geht in den **nichtlückenden Betrieb (CCM)**, und der
+  Drosselstrom schaukelt sich über etwa fünf Perioden auf, bis Transistor und
+  Verluste ihn begrenzen. Belegt durch Variation der Burstlänge:
 
-| Fall | Ergebnis |
-|---|---|
-| A/B: einzelner Burst (24 Perioden) | 4,7 V bzw. 7,3 V |
-| C/D: Dauerbetrieb 40 ms | 7,5 V bzw. 8,5 V |
-| E: Dauerbetrieb 300 ms | 9,1 V, danach fallend |
+  | Perioden | 6 | 24 | 48 | 96 |
+  |---|---|---|---|---|
+  | Spitzenstrom | 2,09 A | 2,17 A | 2,23 A | 2,24 A |
 
-Ein Sensitivitätstest schließt die Sperrverzögerung der 1N4007 als Ursache aus:
-Mit einer schnellen Diode (`TT = 5 ns`) wird das Ergebnis nicht besser, sondern
-mit 8,2 V geringfügig schlechter.
+  Das sind rund **3,6-fach über der Grenze von 600 mA** des MMBT5551.
 
-Eine Energiebilanz stützt die Größenordnung: Um 4,7 µF auf 50 V zu laden, sind
-5,9 mJ nötig. Bei einem auf 0,6 A begrenzten Schaltstrom und 10 µH trägt eine
-Boost-Periode höchstens 1,8 µJ bei — es wären also über 3000 Perioden nötig,
-während die Firmware je Trigger nur 24 ausführt.
+Ursache ist nicht die Frequenz allein, sondern die Kombination aus 25 kHz und
+dem fest eingestellten Tastverhältnis von 75 % (`boostDutyPercent = 75.0f`).
 
-**Das ist noch nicht abschließend geklärt und darf nicht als Aussage über die
-reale Hardware gelesen werden.** Drei Erklärungen sind möglich:
+### Sicherheitsrelevante Folgerung
 
-1. Eine der oben genannten Annahmen ist falsch — am ehesten `VBATT` oder der
-   Induktivitätswert von L1.
-2. Das Modell bildet einen relevanten Effekt nicht ab.
-3. Die Baugruppe erzeugt tatsächlich deutlich weniger als 50 V. Dafür spricht,
-   dass das `SAFETY_NOTICE` die ±50 V als *empfohlene Obergrenze* nennt und nicht
-   als Ausgangswert des Geräts.
+Die abweichende Frequenz auf AVR **schützt die Hardware derzeit**, statt sie zu
+gefährden. Das macht den Befund nicht harmloser, sondern verlagert ihn:
 
-Zu klären durch Messung am Aufbau. Bis dahin ist die absolute Spannungsangabe
-dieser Simulation **nicht** zu verwenden.
+1. Bei 25 kHz Dauerbetrieb überschreitet die HV-Schiene nach 40 ms mit 52,7 V
+   den im `SAFETY_NOTICE` genannten Grenzwert von ±50 V.
+2. **Auf ESP32 ist dieser Fall real erreichbar.** Dort setzt
+   `setBoostFrequency()` die Frequenz über `ledcSetup(channel, hz, 8)`
+   tatsächlich auf 25 kHz — die auf AVR wirksame unfreiwillige Begrenzung
+   entfällt. Die ESP32-Variante des SDK betreibt den Wandler damit nach diesem
+   Modell dauerhaft weit außerhalb der Bauteilgrenzen.
+3. Ein „Beheben" der AVR-Frequenzabweichung — etwa durch Umkonfiguration des
+   Timers — würde die Hardware in genau diesen Zustand versetzen. **Die
+   Frequenz darf nicht korrigiert werden, ohne zugleich das Tastverhältnis zu
+   begrenzen und eine Strombegrenzung vorzusehen.**
 
 ## Bezug zur Sicherheitsplanung
 
-- Die Strom- und Verlustleistungszahlen konkretisieren Befund 3 und sind vor
-  jeder Inbetriebnahme durch Oszilloskop-Messung zu bestätigen (Stufe 1).
-- Fall E prüft das Weglaufszenario: Wenn die Firmware hängt, während die
-  Boost-PWM aktiv ist, läuft der Wandler unbegrenzt weiter. Die Zeit bis zum
-  Erreichen einer gefährlichen Spannung ist die Reaktionszeit, die ein Watchdog
-  unterschreiten muss (Befund 6). Nach aktuellem Modellstand tritt der kritische
-  Fall nicht ein — diese Aussage steht und fällt jedoch mit der oben offenen
-  Frage zur Absolutspannung.
+- Die Stromzahlen konkretisieren Befund 3 und sind vor jeder Inbetriebnahme
+  durch Oszilloskop-Messung zu bestätigen (Stufe 1).
+- Fall E prüft das Weglaufszenario zu Befund 6 (kein Watchdog): Hängt die
+  Firmware bei aktiver Boost-PWM, läuft der Wandler unbegrenzt weiter. Bei
+  25 kHz ist der ±50-V-Grenzwert nach 40 ms überschritten — das ist die
+  Zeitschranke, die ein Watchdog unterschreiten muss.
+- Der Widerspruch bei L1 und die fehlende Sättigungsmodellierung sind zu klären,
+  bevor aus diesen Zahlen Freigabekriterien abgeleitet werden.
+
+## Status
+
+Modell und Schlussfolgerungen beruhen auf der Schaltplan-Annotation und
+Literaturmodellen für MMBT5551 und 1N4007. **Sie ersetzen keine Messung.** Der
+relative Vergleich der beiden Betriebsfälle ist gegenüber den Unsicherheiten
+robust, die Absolutwerte sind es nicht.

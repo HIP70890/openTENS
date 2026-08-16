@@ -26,24 +26,27 @@
 * ----------------------------------------------------------------------
 * Parameter
 *
-* ACHTUNG - folgende Werte sind NICHT aus dem Schaltplan belegt und
-* muessen vor belastbaren Aussagen gegen Datenblatt bzw. Messung
-* verifiziert werden. Sie sind hier als plausible Annahme gesetzt:
-*   VBAT   - Batterietyp ist im Schaltplan nicht spezifiziert (nur ein
-*            2-poliger Header). 3.7 V = einzelne LiPo-Zelle angenommen.
-*   LDCR   - Gleichstromwiderstand von L1, Datenblatt Sunlord SDFL1608S.
-*   CSPEED - C2 traegt im Schaltplan UEBERHAUPT KEINEN WERT. 100 pF ist
-*            ein branchenueblicher Wert fuer einen Speed-up-Kondensator.
-*   LSAT   - Saettigungsstrom von L1. Fuer eine 0603-Ferritdrossel mit
-*            10 uH liegt der Wert typisch im Bereich 50...150 mA; das
-*            ist gegenueber dem hier flie&szlig;enden Strom sehr klein.
-*            Modelliert wird L1 vorerst OHNE Saettigung, die Ergebnisse
-*            sind daher eine optimistische Untergrenze.
+* Werte laut Schaltplan-Annotation (images/AC_TENS_version2_Schematic.png)
+* und hardware_PCB/README.md:
+*   VBATT  - Die Speisung heisst im Schaltplan VCC, nicht Batterie. Die
+*            Modul-README spezifiziert VCC_3V3 = 3.3 V ... 5 V. Gesetzt ist
+*            5.0 V als ungünstigster Fall innerhalb dieses Bereichs.
+*   LBOOST - 330 uH laut Schaltplan-Beschriftung. ACHTUNG: Die Bestell-
+*            nummer des Symbols lautet SDFL1608S100KTF, was nach Sunlord-
+*            Codierung 10 uH in Bauform 0603 bedeutet. Zwischen Annotation
+*            und Bauteilnummer besteht ein Widerspruch von Faktor 33, der
+*            gegen die bestueckte Platine zu klaeren ist.
+*   CSPEED - C2 = 1 nF laut Schaltplan. Im JSON-Export traegt C2 keinen Wert.
+*
+* Weiterhin NICHT belegt und zu verifizieren:
+*   LDCR   - Gleichstromwiderstand von L1.
+*   Keine Saettigungsmodellierung von L1 und kein DC-Bias-Derating von C1.
+*   Beide Auslassungen machen das Ergebnis optimistisch.
 * ----------------------------------------------------------------------
-.param VBATT  = 3.7
-.param LBOOST = 10u
+.param VBATT  = 5.0
+.param LBOOST = 330u
 .param LDCR   = 0.5
-.param CSPEED = 100p
+.param CSPEED = 1n
 .param COUT   = 4.7u
 .param RBASE  = 1k
 .param VDRIVE = 5
@@ -66,7 +69,7 @@
 * ----------------------------------------------------------------------
 VBAT   vbat  0     DC {VBATT}
 
-* L1 - Sunlord SDFL1608S100KTF, 10 uH, Bauform 0603 (LCSC C1035)
+* L1 - 330 uH laut Schaltplan (Symbol: SDFL1608S100KTF, LCSC C1035)
 L1     vbat  lx    {LBOOST}
 RDCR   lx    sw    {LDCR}
 
