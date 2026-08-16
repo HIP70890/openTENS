@@ -1,0 +1,219 @@
+* ======================================================================
+* openTENS - Boost-Stufe der AC-TENS-Modulplatine
+*
+* Zweck:  Quantifizierung der Abweichung zwischen ausgelegter und real
+*         erzeugter Boost-PWM-Frequenz auf der AVR-Zielplattform.
+*
+*         Die Firmware fordert 25 kHz an (boostConfig_t::boostFreqHz).
+*         Auf dem konfigurierten Ziel (Arduino Nano, boostPin = 6 an
+*         Timer0) liefert analogWrite() jedoch rund 977 Hz. Die Firmware
+*         dokumentiert das per #warning und passt ihre interne
+*         Zeitrechnung an, der Leistungspfad wird aber unveraendert
+*         weiterbetrieben.
+*
+* Topologie: geometrisch aus dem Schaltplan hergeleitet, nicht geraten.
+*         Quelle: hardware_PCB/easyEDApro_Project/*.epro
+*                 -> SHEET/3836d97042464e61a6fa08d117deb2a4/1.esch
+*         Ermittelte Netze:
+*           N2:  L1.1 - Q2.C - D1.A   (Schaltknoten)
+*           N5:  D1.K - C1.2 - Q3.E - Q10.E  (HV-Schiene zur H-Bruecke)
+*           N1:  R1.2 - C2.2 - Q2.B   (Basisknoten)
+*           N3:  R1.1 - C2.1          (C2 parallel zu R1, Speed-up-C)
+*
+* Ausfuehren:  ngspice -b boost_stage.cir
+* ======================================================================
+
+* ----------------------------------------------------------------------
+* Parameter
+*
+* ACHTUNG - folgende Werte sind NICHT aus dem Schaltplan belegt und
+* muessen vor belastbaren Aussagen gegen Datenblatt bzw. Messung
+* verifiziert werden. Sie sind hier als plausible Annahme gesetzt:
+*   VBAT   - Batterietyp ist im Schaltplan nicht spezifiziert (nur ein
+*            2-poliger Header). 3.7 V = einzelne LiPo-Zelle angenommen.
+*   LDCR   - Gleichstromwiderstand von L1, Datenblatt Sunlord SDFL1608S.
+*   CSPEED - C2 traegt im Schaltplan UEBERHAUPT KEINEN WERT. 100 pF ist
+*            ein branchenueblicher Wert fuer einen Speed-up-Kondensator.
+*   LSAT   - Saettigungsstrom von L1. Fuer eine 0603-Ferritdrossel mit
+*            10 uH liegt der Wert typisch im Bereich 50...150 mA; das
+*            ist gegenueber dem hier flie&szlig;enden Strom sehr klein.
+*            Modelliert wird L1 vorerst OHNE Saettigung, die Ergebnisse
+*            sind daher eine optimistische Untergrenze.
+* ----------------------------------------------------------------------
+.param VBATT  = 3.7
+.param LBOOST = 10u
+.param LDCR   = 0.5
+.param CSPEED = 100p
+.param COUT   = 4.7u
+.param RBASE  = 1k
+.param VDRIVE = 5
+.param RLOAD  = 10Meg
+.param DUTY   = 0.75
+
+* Anzahl Boost-Perioden pro Trigger:
+*   boostCount_ = boostUnitsPerLevel * level = 8 * 3 = 24
+* (level = 3 stammt aus dem mitgelieferten main.cpp)
+.param NPULSE = 24
+
+* Schaltfrequenz - wird im .control-Block je Fall ueberschrieben.
+.param FSW    = 25k
+.param TPER   = {1/FSW}
+.param TEDGE  = 20n
+.param TON    = {DUTY*TPER}
+
+* ----------------------------------------------------------------------
+* Leistungspfad
+* ----------------------------------------------------------------------
+VBAT   vbat  0     DC {VBATT}
+
+* L1 - Sunlord SDFL1608S100KTF, 10 uH, Bauform 0603 (LCSC C1035)
+L1     vbat  lx    {LBOOST}
+RDCR   lx    sw    {LDCR}
+
+* Strommesspunkt fuer den Kollektorstrom von Q2 (0 V Quelle als Amperemeter)
+VCS    sw    swq   DC 0
+
+* Q2 - MMBT5551, NPN, SOT-23 (LCSC C511877). SOT-23-Variante des 2N5551.
+Q2     swq   base  0     QMMBT5551
+
+* D1 - 1N4007. Netzgleichrichter, KEINE schnelle Diode.
+D1     sw    hv    D1N4007
+
+* C1 - Murata GRM31CC72A475KE11L: 4.7 uF / 100 V / 1206
+* Hinweis: X7S-MLCC verlieren unter DC-Bias stark an Kapazitaet. Bei
+* Betrieb nahe 100 V ist die effektive Kapazitaet deutlich kleiner als
+* der Nennwert. Hier ist bewusst der Nennwert gesetzt - auch das macht
+* das Ergebnis optimistisch.
+C1     hv    0     {COUT}
+
+* Ersatzlast. Waehrend der Boost-Phase ist die H-Bruecke offen; es
+* flie&szlig;t nur Leckstrom.
+RLOAD  hv    0     {RLOAD}
+
+* ----------------------------------------------------------------------
+* Ansteuerung: PWM vom Mikrocontroller ueber R1, C2 parallel dazu
+* ----------------------------------------------------------------------
+VPWM   pwm   0     PULSE(0 {VDRIVE} 0 {TEDGE} {TEDGE} {TON-TEDGE} {TPER})
+R1     pwm   base  {RBASE}
+C2     pwm   base  {CSPEED}
+
+* ----------------------------------------------------------------------
+* Modelle
+* ----------------------------------------------------------------------
+* 2N5551 / MMBT5551 - NPN, VCEO = 160 V, IC(max) = 600 mA
+.model QMMBT5551 NPN (IS=2.511f NF=1.0 BF=242.6 VAF=100 IKF=0.1197
++ ISE=3.612p NE=1.94 BR=6.575 NR=1.0 VAR=15 IKR=0.0264 RE=0.1 RB=10
++ RC=0.85 CJE=12.75p VJE=0.65 MJE=0.35 CJC=4.7p VJC=0.35 MJC=0.35
++ TF=0.5n TR=70n)
+
+* 1N4007 - 1000 V / 1 A Netzgleichrichter.
+* Entscheidend ist TT (Transitzeit): sie erzeugt die Sperrverzoegerung.
+* Fuer 1N400x liegt trr in der Groe&szlig;enordnung einiger Mikrosekunden -
+* bei 25 kHz (40 us Periode) ist das ein erheblicher Anteil der
+* Periodendauer, bei 977 Hz (1024 us) dagegen vernachlaessigbar.
+.model D1N4007 D (IS=7.02767n RS=0.0341512 N=1.80803 EG=1.05743 XTI=5
++ BV=1000 IBV=5e-08 CJO=1e-11 VJ=0.7 M=0.5 FC=0.5 TT=5u)
+
+* ----------------------------------------------------------------------
+* Analyse
+* ----------------------------------------------------------------------
+.control
+  set noaskquit
+  set wr_singlescale
+
+  echo ""
+  echo "======================================================================"
+  echo " openTENS Boost-Stufe - Vergleich Auslegung gegen reales AVR-Verhalten"
+  echo " Burst aus 24 Perioden (level = 3), Duty 75 %, Leerlauf"
+  echo "======================================================================"
+
+  * ------------------------------------------------------------------
+  * Fall A: 25 kHz - so, wie die Firmware es anfordert
+  * ------------------------------------------------------------------
+  alterparam FSW = 25k
+  reset
+  tran 20n 960u uic
+
+  let pq2 = v(swq)*i(vcs)
+  meas tran vhv_a   MAX v(hv)
+  meas tran il_a    MAX i(vcs)
+  meas tran pavg_a  AVG pq2
+  meas tran pmax_a  MAX pq2
+  echo ""
+  echo "--- Fall A: 25 kHz (Auslegung), Burst 960 us, Einschaltzeit 30 us ---"
+  print vhv_a il_a pavg_a pmax_a
+
+  * ------------------------------------------------------------------
+  * Fall B: 976.6 Hz - was Timer0 auf dem Arduino Nano tatsaechlich
+  *         erzeugt: F_CPU / (64 * 256) = 16e6 / 16384
+  * ------------------------------------------------------------------
+  alterparam FSW = 976.5625
+  reset
+  tran 200n 24.576m uic
+
+  let pq2 = v(swq)*i(vcs)
+  meas tran vhv_b   MAX v(hv)
+  meas tran il_b    MAX i(vcs)
+  meas tran pavg_b  AVG pq2
+  meas tran pmax_b  MAX pq2
+  echo ""
+  echo "--- Fall B: 976.6 Hz (real auf AVR), Burst 24.576 ms, Einschaltzeit 768 us ---"
+  print vhv_b il_b pavg_b pmax_b
+
+  * ------------------------------------------------------------------
+  * Faelle C und D: Dauerbetrieb bis zum Einschwingen.
+  *
+  * Begruendung: Ein einzelner Burst startet in der Realitaet nicht bei
+  * 0 V. runSenseUnit() ruft boostOnce() triggerCount-mal auf, und das
+  * mitgelieferte main.cpp wiederholt das 100-mal je Richtung. Zwischen
+  * den Bursts behaelt C1 seine Ladung. Die sicherheitsrelevante Frage
+  * ist daher nicht die Spannung nach einem Burst, sondern die Spannung,
+  * auf die sich die HV-Schiene bei anhaltendem Boosten einstellt -
+  * insbesondere im Leerlauf, also wenn die H-Bruecke nicht ausloest.
+  * ------------------------------------------------------------------
+  alterparam FSW = 25k
+  reset
+  tran 100n 40m uic
+  meas tran vhv_c MAX v(hv)
+  echo ""
+  echo "--- Fall C: 25 kHz, Dauerbetrieb 40 ms, Leerlauf ---"
+  print vhv_c
+
+  alterparam FSW = 976.5625
+  reset
+  tran 400n 40m uic
+  meas tran vhv_d MAX v(hv)
+  echo ""
+  echo "--- Fall D: 976.6 Hz, Dauerbetrieb 40 ms, Leerlauf ---"
+  print vhv_d
+
+  * ------------------------------------------------------------------
+  * Fall E: Weglaufszenario.
+  *
+  * Verbindet Befund 3 mit Befund 6 (kein Watchdog). Wenn die Firmware
+  * haengt, waehrend die Boost-PWM aktiv ist, laeuft der Wandler ohne
+  * Begrenzung weiter. Gemessen wird, wie lange es dauert, bis die
+  * HV-Schiene 50 V erreicht - also den im SAFETY_NOTICE genannten
+  * Grenzwert. Dieses Zeitfenster ist die Reaktionszeit, die ein
+  * Watchdog unterschreiten muss.
+  * ------------------------------------------------------------------
+  alterparam FSW = 976.5625
+  reset
+  tran 400n 300m uic
+  meas tran vhv_e   MAX v(hv)
+  meas tran t50_e   WHEN v(hv)=50 RISE=1
+  echo ""
+  echo "--- Fall E: 976.6 Hz, Dauerbetrieb 300 ms, Leerlauf ---"
+  print vhv_e t50_e
+
+  echo ""
+  echo "Legende:"
+  echo "  vhv  = Spitzenwert der HV-Schiene [V]"
+  echo "  il   = Spitzenstrom durch Q2 [A]   -- Grenzwert MMBT5551: 0.6 A"
+  echo "  pavg = mittlere Verlustleistung in Q2 waehrend des Bursts [W]"
+  echo "  pmax = Spitzenverlustleistung in Q2 [W]  -- SOT-23 zulaessig: ca. 0.35 W"
+  echo ""
+
+.endc
+
+.end
